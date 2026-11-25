@@ -283,6 +283,14 @@ def serve(cfg: Config, host: str, log=print) -> int:
                         log(f"[{stamp()}] claimed the scanner for this host")
                 if status == 0:
                     refusals[0] = 0  # quiet: this happens every interval
+                    if not registered[0]:
+                        # The scanner has just come up: switched on, or back on
+                        # the network. Count that as activity. Without this the
+                        # idle clock still ran from the last scan, so a scanner
+                        # switched on after a quiet night went dark 16 seconds
+                        # later, and the first press was lost until a touch
+                        # woke the daemon two minutes on (26 Nov 2026).
+                        last_active[0] = time.monotonic()
                     registered[0] = True
                 elif status is not None:
                     log(f"[{stamp()}] registration refused (status {status})")
