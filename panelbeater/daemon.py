@@ -204,11 +204,34 @@ def serve(cfg: Config, host: str, log=print) -> int:
         # Nothing to undo: going dark only stops registrations, and the loop
         # below resumes them immediately.
 
+    # With `transport = auto`, a cable that appears after we started means the
+    # scanner has just been switched on with USB attached. It then reports the
+    # press over USB, where nobody is listening: the panel hangs on its first
+    # scan and the job goes stale. That is the usual way to get here, because a
+    # scanner that is switched off vanishes from USB too, so a service started
+    # (or restarted) while it was off chooses the network. Exit so systemd
+    # restarts us and the transport is chosen again (26 Nov 2026).
+    auto = cfg.get("transport", "auto").strip().lower() not in ("usb", "network")
+    from . import usb as usbmod
+
+    watch_cable = auto and usbmod.available() and not usb_cable_present()
+
+    def cable_arrived() -> bool:
+        if watch_cable and usb_cable_present():
+            log(
+                f"[{stamp()}] the scanner is now on USB; "
+                "exiting so the transport is chosen again"
+            )
+            return True
+        return False
+
     intent_note = [False]
     refusals = [0]
     was_pressed = False
     try:
         while True:
+            if cable_arrived():
+                return 75  # EX_TEMPFAIL: systemd restarts us
             if (
                 idle_before_dim
                 and not dark[0]
@@ -317,6 +340,10 @@ def serve(cfg: Config, host: str, log=print) -> int:
             # scan_sw on USB, so a USB poller sees nothing.
             deadline = time.monotonic() + interval
             while time.monotonic() < deadline:
+                # Checked here as well as at the top: a boot notice and the
+                # cable appear together, and the press follows within seconds.
+                if cable_arrived():
+                    return 75
                 try:
                     g = hw_status(host, mac)
                 except OSError:

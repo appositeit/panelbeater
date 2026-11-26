@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **The first press after switching on is no longer lost.** `transport = auto`
+  now follows the cable both ways while running. A scanner switched off drops
+  off USB as well, and the USB daemon took that for a pulled cable and moved to
+  the network, then stayed there when the scanner came back on USB, so the
+  first press went to a USB host nobody was running. It now leaves USB only if
+  the scanner answers on the network, and the network daemon moves to USB when
+  the cable appears.
+- **Switching on after a quiet spell** counts as activity, so `dim_after` no
+  longer darkens the panel seconds after power-on.
+- **A dark-state deadlock is fixed**: a scanner that rebooted, or was
+  unreachable, while the panel was dark could be left with nobody registered
+  until the service was restarted.
+
 ## 0.1.0 — first release
 
 Panel-button scanning for the ScanSnap iX1500 on Linux, over Wi-Fi or USB,

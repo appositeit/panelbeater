@@ -223,8 +223,11 @@ to errors.
 **A USB cable disables the network path entirely.** This is not a preference:
 with a cable attached the scanner refuses network registration (`-4`) for as
 long as it is plugged in, so `transport = auto` is usually the right setting —
-cable in, USB; cable out, network. It also means **dimming needs the cable
-out**, since that only works on the network path.
+cable in, USB; cable out, network. `auto` keeps following the cable while the
+daemon runs: switching the scanner on with the cable attached moves it to USB,
+and a scanner switched off is waited for on USB rather than taken for an
+unplugged cable. It also means **dimming needs the cable out**, since that only
+works on the network path.
 
 **And it is mutually exclusive with SANE.** Only one process can claim
 the USB interface, so while panelbeater is running `scanimage` fails at open

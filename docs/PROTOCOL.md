@@ -462,6 +462,14 @@ still read 0x80 ("free") throughout, so that byte is not a reliable indicator of
 this state. Closing the USB-side session did not release it; nor did leaving USB
 completely untouched for a minute.
 
+A scanner switched on with the cable already attached is worse, because it
+does not refuse. On 26 Nov 2026 one accepted network registration straight after
+its boot notice (status 0, and `GET_HW_STATUS` carried the host's id), and then
+reported nothing on the network when the Scan button was pressed: `scan_sw`
+stayed clear, no UDP button notice arrived, and the panel hung on its first
+scan, waiting for a USB host. So the absence of `-4` does not mean the network
+holds the panel; with a cable attached, the cable decides.
+
 This is the same precedence ScanSnap Home shows: with a cable connected it uses
 USB even when the panel was configured for Wi-Fi, and a "Wi-Fi" capture made
 that way silently records a USB session.

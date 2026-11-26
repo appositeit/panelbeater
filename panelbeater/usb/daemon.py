@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import socket
 import tempfile
 import threading
 import time
@@ -33,6 +34,7 @@ from pathlib import Path
 
 from .. import output
 from ..config import Config
+from ..protocol import PORT_REQUEST
 from .panel import Panel
 from .scanner import UsbScanner
 from .transport import Ix1500, ScannerAbsent, ScannerBusy
@@ -43,6 +45,23 @@ HOPPER_EMPTY_MASK = 0x80
 
 def stamp() -> str:
     return time.strftime("%H:%M:%S")
+
+
+def on_network(cfg: Config) -> bool | None:
+    """Does the scanner answer on the network? None when no address is
+    configured, since finding one means a subnet sweep.
+
+    Used to tell a pulled cable (the scanner is still on, and on the network)
+    from a scanner that has been switched off (it is on neither).
+    """
+    addr = cfg.get("scanner", "auto").strip()
+    if not addr or addr.lower() == "auto":
+        return None
+    try:
+        with socket.create_connection((addr, PORT_REQUEST), timeout=2):
+            return True
+    except OSError:
+        return False
 
 
 def user_id_from_scanner(panel: Panel, log=print) -> str:
@@ -216,12 +235,30 @@ def serve(cfg: Config, log=print) -> int:
                         # was blocking it. Exit so the service restarts and
                         # re-resolves; staying here spins silently and leaves
                         # the panel on its error screen with nobody registering.
-                        if lost >= 60 and auto:
-                            log(
-                                f"[{stamp()}] scanner has been off USB for 30s; "
-                                "exiting so the transport is chosen again"
-                            )
-                            return 75  # EX_TEMPFAIL: systemd restarts us
+                        #
+                        # But a scanner that is switched off vanishes from USB
+                        # too, and that is far commoner than a pulled cable.
+                        # Exiting then picked the network (nothing on USB), and
+                        # the daemon stayed there after the scanner came back on
+                        # USB: its first press went unanswered (26 Nov 2026). So
+                        # leave only if the scanner answers on the network; if
+                        # it does not, it is off, and we wait for it here. Asked
+                        # every 30s, since a powered-off host costs a timeout.
+                        if lost >= 60 and lost % 60 == 0 and auto:
+                            where = on_network(cfg)
+                            if where is None or where:
+                                log(
+                                    f"[{stamp()}] scanner has been off USB for "
+                                    f"{lost // 2}s"
+                                    + ("" if where is None else " and is on the network")
+                                    + "; exiting so the transport is chosen again"
+                                )
+                                return 75  # EX_TEMPFAIL: systemd restarts us
+                            if lost == 60:
+                                log(
+                                    f"[{stamp()}] scanner is off (not on USB or the "
+                                    "network); waiting for it on USB"
+                                )
                         if lost == 6:
                             log(f"[{stamp()}] scanner is not on USB; waiting")
                     except Exception:  # noqa: BLE001 -- busy, or mid-reset
