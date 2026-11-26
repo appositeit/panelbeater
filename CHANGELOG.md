@@ -2,13 +2,16 @@
 
 ## Unreleased
 
-- **The first press after switching on is no longer lost.** `transport = auto`
-  now follows the cable both ways while running. A scanner switched off drops
-  off USB as well, and the USB daemon took that for a pulled cable and moved to
-  the network, then stayed there when the scanner came back on USB, so the
-  first press went to a USB host nobody was running. It now leaves USB only if
-  the scanner answers on the network, and the network daemon moves to USB when
-  the cable appears.
+- **The first press after the scanner wakes is no longer lost.** The iX1500
+  powers itself off after a spell idle (4 hours by default) and drops off USB
+  when it does. The USB daemon took that for a pulled cable and moved to the
+  network, then stayed there when the scanner came back on USB, so the first
+  press went to a USB host nobody was running. `transport = auto` now follows
+  the cable both ways: the USB daemon leaves only if the scanner answers on the
+  network, and the network daemon moves to USB when the cable appears.
+- **Re-arming after the scanner comes back on USB is retried** at 3, 10, 25 and
+  55 seconds. It appears on USB before it has finished booting, so a single
+  arm could fail and leave the panel unarmed until the next regular re-arm.
 - **Switching on after a quiet spell** counts as activity, so `dim_after` no
   longer darkens the panel seconds after power-on.
 - **A dark-state deadlock is fixed**: a scanner that rebooted, or was

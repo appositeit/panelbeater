@@ -208,8 +208,9 @@ def serve(cfg: Config, host: str, log=print) -> int:
     # scanner has just been switched on with USB attached. It then reports the
     # press over USB, where nobody is listening: the panel hangs on its first
     # scan and the job goes stale. That is the usual way to get here, because a
-    # scanner that is switched off vanishes from USB too, so a service started
-    # (or restarted) while it was off chooses the network. Exit so systemd
+    # scanner that is switched off vanishes from USB too -- and the iX1500
+    # switches itself off after a spell idle -- so a service started (or
+    # restarted) while it was off chooses the network. Exit so systemd
     # restarts us and the transport is chosen again (26 Nov 2026).
     auto = cfg.get("transport", "auto").strip().lower() not in ("usb", "network")
     from . import usb as usbmod

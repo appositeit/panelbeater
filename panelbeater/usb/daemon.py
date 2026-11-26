@@ -210,7 +210,19 @@ def serve(cfg: Config, log=print) -> int:
 
     was_pressed = False
     lost = 0
-    next_rearm = time.monotonic() + rearm if rearm else None
+    # Seconds between the extra arms after the scanner comes back on USB.
+    # Arming once is not enough there: the scanner appears on USB well before
+    # it has finished booting (17s before its network boot notice, 26 Nov
+    # 2026), so the first arm can fail or be ignored, and the next regular one
+    # is `rearm` seconds away -- long enough to lose the first press.
+    settle: list[float] = []
+
+    def next_arm_due() -> float | None:
+        if settle:
+            return time.monotonic() + settle.pop(0)
+        return time.monotonic() + rearm if rearm else None
+
+    next_rearm = next_arm_due()
     try:
         while True:
             try:
@@ -225,9 +237,14 @@ def serve(cfg: Config, log=print) -> int:
                 if lost % 6 == 0:
                     try:
                         dev = Ix1500()
-                        arm(dev, user_id, log=log)
-                        log(f"[{stamp()}] scanner re-attached; re-armed")
+                        ok = arm(dev, user_id, log=log)
+                        log(
+                            f"[{stamp()}] scanner re-attached; "
+                            + ("armed" if ok else "will retry arming")
+                        )
                         lost = 0
+                        settle[:] = [3.0, 7.0, 15.0, 30.0]
+                        next_rearm = next_arm_due()
                     except ScannerAbsent:
                         # Unplugged, or the ADF cover was closed. If the
                         # transport was chosen automatically, the network path
@@ -237,7 +254,9 @@ def serve(cfg: Config, log=print) -> int:
                         # the panel on its error screen with nobody registering.
                         #
                         # But a scanner that is switched off vanishes from USB
-                        # too, and that is far commoner than a pulled cable.
+                        # too, and that is far commoner than a pulled cable: the
+                        # iX1500 powers itself off after a spell idle (4 hours
+                        # by default), so it happens every quiet day.
                         # Exiting then picked the network (nothing on USB), and
                         # the daemon stayed there after the scanner came back on
                         # USB: its first press went unanswered (26 Nov 2026). So
@@ -280,7 +299,7 @@ def serve(cfg: Config, log=print) -> int:
 
             if next_rearm and time.monotonic() >= next_rearm:
                 arm(dev, user_id, log=log)
-                next_rearm = time.monotonic() + rearm
+                next_rearm = next_arm_due()
             time.sleep(poll_ms / 1000.0)
     except KeyboardInterrupt:
         log("")
