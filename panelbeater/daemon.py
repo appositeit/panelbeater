@@ -361,6 +361,7 @@ def capture(
             prof_id=cfg.get("prof_id"),
             max_sheets=int(cfg.num("max_sheets", 100)),
             skip_register=True,  # the daemon already holds the registration
+            user_id=cfg.get("user_id"),
             log=log,
         )
     except OSError as exc:

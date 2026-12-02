@@ -195,6 +195,7 @@ def scan_to_dir(
     prof_id: str = "",
     max_sheets: int = 100,
     skip_register: bool = False,
+    user_id: str = "",
     log: Callable[[str], None] = print,
 ) -> int:
     """Full scan: register, select a profile, check for paper, scan."""
@@ -208,7 +209,11 @@ def scan_to_dir(
             return 0
         log("registered")
 
-    log(f"  session    {s.open_session()}")
+    # The session must name the user that owns the profile. Usually that is
+    # read back from the profiles -- but the iX1600 filters the profile list
+    # per requesting host and answers with an empty list for a host that owns
+    # none, so an explicit user_id from the config wins here.
+    log(f"  session    {s.open_session(user_id)}")
 
     prof = prof_id
     if not prof:
