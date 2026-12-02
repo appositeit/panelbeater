@@ -96,7 +96,9 @@ DEFAULTS: dict[str, str] = {
     "mode": "color",
     "simplex": "no",
     # The 32-hex id the panel acts as. Read from the scanner's profiles when
-    # blank, which is almost always right.
+    # blank, which is almost always right. The iX1600 filters the profile list
+    # per host and returns none for a host that owns no profiles, so on that
+    # model set this to the user_id of the profile you scan with.
     "user_id": "",
 }
 
