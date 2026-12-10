@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Resolution can be set over Wi-Fi**: 150, 200, 300 or 600 dpi, with the
+  `resolution` setting that until now applied only over USB. 300 stays the
+  default. At 600 dpi a side no longer fits ScanSnap Home's 3 MB read, so the
+  read grows with the resolution, and the scanner's JPEG header, which gives
+  the maximum page length at 600 dpi, is corrected to the length scanned.
+- **USB PDFs have the right page size.** USB pages were saved without their
+  resolution, so the PDF builder assumed 96 dpi and a 300 dpi page came out
+  about 27 inches wide. Wi-Fi pages were not affected.
+- **Blank-page removal sizes its test from each page's resolution**, so it
+  judges a 150 or 600 dpi page the same way as a 300 dpi one.
 - **Long USB batches are no longer cut in half.** The iX1500 pulls sheets into
   its own memory faster than they can be read out over USB, so its hopper
   sensor reads empty while half the batch is still inside it. The USB path

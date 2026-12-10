@@ -307,8 +307,10 @@ class UsbScanner:
             return None
         img = 255 - arr[:last]
         out = io.BytesIO()
+        # The resolution goes in the JPEG: without it img2pdf assumes 96 dpi
+        # and a 300 dpi page comes out 27in wide in the PDF.
         Image.fromarray(img.squeeze() if ch == 1 else img).save(
-            out, "JPEG", quality=quality
+            out, "JPEG", quality=quality, dpi=(self.resolution, self.resolution)
         )
         return out.getvalue()
 

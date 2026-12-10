@@ -90,9 +90,10 @@ DEFAULTS: dict[str, str] = {
     # Seconds between re-arming the panel over USB; 0 disables. Cheap insurance
     # in case the panel loses the session.
     "rearm": "300",
-    # USB only: the network path is fixed at 300 dpi colour because its
-    # parameter block is not fully decoded.
+    # Dots per inch. Over Wi-Fi: 150, 200, 300 or 600, the scanner's Normal,
+    # Fine, Superfine and Excellent. 600 makes files about four times larger.
     "resolution": "300",
+    # USB only: Wi-Fi always scans duplex colour.
     "mode": "color",
     "simplex": "no",
     # The 32-hex id the panel acts as. Read from the scanner's profiles when

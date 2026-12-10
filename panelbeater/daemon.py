@@ -40,7 +40,7 @@ from .protocol import (
     tcp_request,
 )
 from .protocol import OP_REGISTER, PORT_REQUEST
-from .scanning import scan_to_dir
+from .scanning import d4_params, scan_to_dir
 
 
 def stamp() -> str:
@@ -68,6 +68,11 @@ def serve(cfg: Config, host: str, log=print) -> int:
     host_id = cfg.host_id
     hid = bytes.fromhex(host_id)
     ip, mac, _ = local_ip_and_mac(host)
+    try:
+        d4_params(int(cfg.num("resolution", 300)))
+    except ValueError as exc:
+        log(f"cannot scan over Wi-Fi: {exc}. Change 'resolution' in the config.")
+        return 78  # EX_CONFIG
 
     interval = cfg.num("interval", 15.0)
     poll_ms = cfg.num("poll", 200.0)
@@ -208,6 +213,7 @@ def serve(cfg: Config, host: str, log=print) -> int:
     file_orphans(cfg, log=log)
 
     log(f"registering every {interval:.0f}s as host_id {host_id} ({ip})")
+    log(f"scanning at {int(cfg.num('resolution', 300))} dpi")
     # Minutes of idleness before we stop registering and let the panel go dark.
     # 0 keeps it lit for ever, which is what the vendor software does.
     idle_before_dim = cfg.num("dim_after", 0.0) * 60
@@ -431,6 +437,7 @@ def capture(
             skip_register=True,  # the daemon already holds the registration
             log=log,
             keepalive=keepalive,
+            resolution=int(cfg.num("resolution", 300)),
         )
         failed = None
     except OSError as exc:

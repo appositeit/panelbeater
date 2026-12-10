@@ -41,7 +41,7 @@ from typing import Callable, Sequence
 # single character, while a 10x10 dust speck (0.48%) does not trip it.
 DEFAULT_THRESHOLD = 0.5
 DARK = 128  # a pixel this dark or darker is ink
-DPI = 300  # what the d4 parameter block is currently fixed at
+DPI = 300  # assumed for a page whose JPEG does not say
 
 
 def available() -> bool:
@@ -53,12 +53,19 @@ def available() -> bool:
     return True
 
 
-def max_block_ink(path: str, dark: int = DARK, dpi: int = DPI) -> float:
-    """Ink percentage of the densest half-inch block on the page."""
+def max_block_ink(path: str, dark: int = DARK, dpi: int | None = None) -> float:
+    """Ink percentage of the densest half-inch block on the page.
+
+    The block is sized from the resolution the page's JPEG carries. A block
+    fixed at its 300 dpi size would judge a 600 dpi page on quarter-inch
+    blocks.
+    """
     import numpy as np
     from PIL import Image
 
     with Image.open(path) as im:
+        if dpi is None:
+            dpi = int(round(im.info.get("dpi", (DPI, DPI))[0])) or DPI
         a = np.asarray(im.convert("L"), dtype=np.uint8)
 
     quarter = dpi // 4 // 8 * 8  # border to ignore, as sanei_magic does

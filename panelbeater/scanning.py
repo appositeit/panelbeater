@@ -14,15 +14,41 @@ from typing import Callable
 from .protocol import hw_status
 from .session import Session
 
-# Captured verbatim: 300 dpi, A4. 0x012c twice is 300 dpi in each axis, and
-# 0x28d0 x 0x45a4 is the page in 1/1200 inch. The block is not fully decoded,
-# so resolution is not adjustable over the network yet -- what looks like
-# padding holds geometry, and changing it blindly makes d4 fail.
-D4_PARAMS = bytes.fromhex(
+# The d4 scan-parameter block, captured from ScanSnap Home at 300 dpi colour
+# (captures/enrolment_wifi2/lan.pcapng). Only the resolution is changed; the
+# rest is sent as captured. Known fields:
+#   0x22-0x23  x resolution, dpi            0x012c = 300
+#   0x24-0x25  y resolution, dpi
+#   0x2c-0x2d  width, 1/1200 inch           0x28d0 = 10448 = 8.71in
+#   0x30-0x31  length, 1/1200 inch          0x45a4 = 17828 = 14.86in
+# Width and length are in 1/1200 inch whatever the resolution. The first 32
+# bytes are not decoded. Zeroing the bytes past 32, which a capture read
+# without reassembling the TCP stream shows as padding, makes d4 fail.
+D4_CAPTURED = bytes.fromhex(
     "00030101d000c1808080908080008001000000000000000000000000000000300010012c012c0581"
     "0000000028d0000045a4000000000000000000000000000000000000000000000000000000000000"
 )
-assert len(D4_PARAMS) == 80, "d4 parameter block must be exactly 80 bytes"
+assert len(D4_CAPTURED) == 80, "d4 parameter block must be exactly 80 bytes"
+D4_RESOLUTION = 0x22
+
+# What ScanSnap Home offers for colour: Normal, Fine, Superfine, Excellent.
+RESOLUTIONS = (150, 200, 300, 600)
+
+# Bytes ScanSnap Home asks for in a side's image READ, at 300 dpi.
+READ_LEN = 0x300000
+
+
+def d4_params(resolution: int = 300) -> bytes:
+    """The d4 block for a scan at `resolution` dpi in both axes."""
+    if resolution not in RESOLUTIONS:
+        raise ValueError(
+            f"resolution {resolution} is not one the scanner offers over Wi-Fi "
+            f"({', '.join(map(str, RESOLUTIONS))})"
+        )
+    buf = bytearray(D4_CAPTURED)
+    for at in (D4_RESOLUTION, D4_RESOLUTION + 2):
+        buf[at : at + 2] = resolution.to_bytes(2, "big")
+    return bytes(buf)
 
 
 def as_jpeg(raw: bytes) -> bytes | None:
@@ -43,6 +69,88 @@ def decode_sense(b: bytes) -> tuple[int, int, int, bool, bool] | None:
     if len(b) < 0x0E:
         return None
     return (b[2] & 0x0F, b[0x0C], b[0x0D], bool(b[2] & 0x40), bool(b[2] & 0x20))
+
+
+SENSE_CDB = bytes([0x03, 0, 0, 0, 0x12, 0])
+
+
+def read_len(resolution: int) -> int:
+    """Bytes to ask for in a side's image READ at `resolution` dpi.
+
+    A side has to come in ONE READ. After a READ that fills its buffer the
+    scanner answers REQUEST SENSE with ILLEGAL REQUEST (05/26/00) and the rest
+    of the side is lost, so there is no reading it in pieces (measured
+    10/12/2026: a 600 dpi side cut off at 9.7in by a 3 MB READ).
+
+    ScanSnap Home's 3 MB is kept for 300 dpi and below. Above that the request
+    grows with the pixel count: 12 MB at 600 dpi, where a side of text runs to
+    3-4 MB.
+    """
+    return max(READ_LEN, READ_LEN * resolution * resolution // (300 * 300))
+
+
+def read_side(
+    s: Session, side: int, last: int, length: int
+) -> tuple[bytes, tuple | None]:
+    """One side's image in one READ, then REQUEST SENSE: (data, decoded sense).
+
+    After a complete side the sense has EOM and ILI set, and its information
+    field holds the part of the READ left unused (2,405,722 of 3 MB for a
+    740,006-byte side in the vendor capture).
+    """
+    cdb = bytes([0x28, 0, 0, 0x02, 0, side, *length.to_bytes(3, "big"), 0, last, 0])
+    _st, data = s.scsi(cdb, length, collect=True, quiet=20)
+    _, sense = s.scsi(SENSE_CDB, 0x12)
+    return data, decode_sense(sense)
+
+
+def read_lines(s: Session, side: int) -> int | None:
+    """How many lines the scanner actually scanned on the side just read.
+
+    ScanSnap Home reads these 32 bytes after every side: width and length
+    twice, then the resolution. At 300 dpi, 0a30 1168 0a30 0e58 012c is
+    2608 x 4456, the most the scanner would scan, then 2608 x 3672, what it
+    did.
+    """
+    _, desc = s.scsi(bytes([0x28, 0, 0x80, 0, 0, side, 0, 0, 0x20, 0, 0, 0]), 0x20)
+    if len(desc) < 16:
+        return None
+    return int.from_bytes(desc[12:16], "big")
+
+
+def sof_offset(jpg: bytes) -> int | None:
+    """Where a JPEG's frame header (SOF0-SOF2) starts, or None."""
+    i = 2
+    while i + 4 <= len(jpg) and jpg[i] == 0xFF:
+        marker = jpg[i + 1]
+        if marker in (0xC0, 0xC1, 0xC2):
+            return i
+        if marker == 0xDA:  # start of scan: there was no frame header
+            return None
+        i += 2 + int.from_bytes(jpg[i + 2 : i + 4], "big")
+    return None
+
+
+def fit_height(jpg: bytes, lines: int | None) -> bytes:
+    """Correct a JPEG whose header claims more lines than were scanned.
+
+    At 600 dpi the scanner encodes as it scans, before it knows how long the
+    paper is, so the frame header declares its maximum (8912 lines, 14.85in)
+    and the data stops where the paper did. Decoders fill the difference with
+    flat grey: a 12.2in page came out 14.85in with 2.6in of grey under it.
+    Rewriting the header's height to the real line count crops that off
+    without re-encoding.
+
+    At 300 dpi the header is right, rounded up to a whole 16-line block (3680
+    lines for 3672 scanned), and is left alone.
+    """
+    at = sof_offset(jpg)
+    if at is None or not lines:
+        return jpg
+    height = int.from_bytes(jpg[at + 5 : at + 7], "big")
+    if height - lines < 16:
+        return jpg
+    return jpg[: at + 5] + lines.to_bytes(2, "big") + jpg[at + 7 :]
 
 
 # (key, asc, ascq) -> (why the batch stopped, was it a clean finish).
@@ -75,6 +183,7 @@ def scan_batch(
     max_sheets: int = 100,
     log: Callable[[str], None] = print,
     keepalive: Callable[[], None] | None = None,
+    resolution: int = 300,
 ) -> int:
     """Scan every sheet in the hopper. Returns the number of sides written.
 
@@ -87,7 +196,7 @@ def scan_batch(
         ("d5 (01)", [0xD5, 0, 0, 0x01, 0x08, 0x08], 8, bytes(8)),
         ("d8 begin", [0xD8, 0, 0, 0, 0, 0], 0, b""),
         ("e9 config", [0xE9, 0, 0, 0, 0, 0, 0, 0x20, 0, 0], 0, b""),
-        ("d4 params", [0xD4, 0, 0, 0, 0x50, 0], 0, D4_PARAMS),
+        ("d4 params", [0xD4, 0, 0, 0, 0x50, 0], 0, d4_params(resolution)),
         ("d5 (00)", [0xD5, 0, 0, 0x00, 0x08, 0x08], 8, bytes(8)),
     ]
     for label, cdb, rl, out in setup:
@@ -98,6 +207,7 @@ def scan_batch(
             return 0
 
     time.sleep(2)
+    length = read_len(resolution)
 
     # Sides are numbered sequentially rather than named, so a plain
     # lexicographic glob puts them in page order. "-back" sorts before
@@ -152,25 +262,12 @@ def scan_batch(
 
             got = 0
             for side, tag, last in ((0x00, "front", 0), (0x80, "back", 1)):
-                _st, raw = s.scsi(
-                    bytes([0x28, 0, 0, 0x02, 0, side, 0x30, 0, 0, 0, last, 0]),
-                    0x300000,
-                    collect=True,
-                    quiet=20,
-                )
-                jpg = as_jpeg(raw)
-                if jpg and len(jpg) > 10000:
-                    pages += 1
-                    path = f"{out_prefix}-{pages:04d}.jpg"
-                    with open(path, "wb") as fh:
-                        fh.write(jpg)
-                    log(f"  sheet {sheet} {tag:<6} {len(jpg):>9,} bytes -> {path}")
-                    got += 1
-                else:
-                    log(f"  sheet {sheet} {tag:<6} no image ({len(raw)} bytes)")
-
-                _, sense = s.scsi(bytes([0x03, 0, 0, 0, 0x12, 0]), 0x12)
-                d = decode_sense(sense)
+                raw, d = read_side(s, side, last, length)
+                if len(raw) >= length:
+                    log(
+                        f"  sheet {sheet} {tag:<6} filled the whole {length:,}-byte "
+                        "READ: this side is cut short"
+                    )
                 if d:
                     key, asc, ascq, eom, ili = d
                     # After a side the key stays 0 through the last sheet; the
@@ -188,10 +285,22 @@ def scan_batch(
                     elif key != 0:
                         stopped = f"sense key {key:#x} asc {asc:#04x} ascq {ascq:#04x}"
                         done = True
-                    if done:
-                        log(f"  sheet {sheet} {tag:<6} -> {stopped}")
-                        break
-                s.scsi(bytes([0x28, 0, 0x80, 0, 0, side, 0, 0, 0x20, 0, 0, 0]), 0x20)
+                lines = None if done else read_lines(s, side)
+
+                jpg = as_jpeg(raw)
+                if jpg and len(jpg) > 10000:
+                    jpg = fit_height(jpg, lines)
+                    pages += 1
+                    path = f"{out_prefix}-{pages:04d}.jpg"
+                    with open(path, "wb") as fh:
+                        fh.write(jpg)
+                    log(f"  sheet {sheet} {tag:<6} {len(jpg):>9,} bytes -> {path}")
+                    got += 1
+                else:
+                    log(f"  sheet {sheet} {tag:<6} no image ({len(raw)} bytes)")
+                if done:
+                    log(f"  sheet {sheet} {tag:<6} -> {stopped}")
+                    break
 
             if done:
                 break
@@ -234,8 +343,11 @@ def scan_to_dir(
     skip_register: bool = False,
     log: Callable[[str], None] = print,
     keepalive: Callable[[], None] | None = None,
+    resolution: int = 300,
 ) -> int:
     """Full scan: register, select a profile, check for paper, scan."""
+    # Refuse a resolution the scanner does not offer before registering.
+    d4_params(resolution)
     s = Session(host, host_id)
     if skip_register:
         log("using the existing registration")
@@ -264,6 +376,13 @@ def scan_to_dir(
 
     s.connect()
     try:
-        return scan_batch(s, out_prefix, max_sheets, log=log, keepalive=keepalive)
+        return scan_batch(
+            s,
+            out_prefix,
+            max_sheets,
+            log=log,
+            keepalive=keepalive,
+            resolution=resolution,
+        )
     finally:
         s.close()

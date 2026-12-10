@@ -313,10 +313,12 @@ Then, **per sheet**:
 
 ```
 e0                            start THIS sheet
-28 ... side 0x00              read front
+28 00 00 02 00 00 <len> ..    read front, in ONE read (see Resolution)
+03                            REQUEST SENSE: EOM + ILI, residue in bytes 3-6
+28 00 80 00 00 00 .. 20 ..    front geometry, 32 bytes
+28 00 00 02 00 80 <len> ..    read back
 03                            REQUEST SENSE
-28 ... side 0x80              read back
-03                            REQUEST SENSE
+28 00 80 00 00 80 .. 20 ..    back geometry
 ```
 
 and to finish the batch:
@@ -376,12 +378,42 @@ Sense is still worth reading, to catch real faults:
 
 ### Resolution
 
-The `d4` parameter block is 80 bytes and only partly decoded. The bytes that
-look like padding hold the resolution and page geometry: `012c 012c` is 300 dpi
-in each axis and `28d0 x 45a4` is the page in 1/1200 inch. Changing them
-blindly makes `d4` fail, so the network path is currently fixed at 300 dpi
-colour. Decoding this block properly is the most useful outstanding piece of
-work.
+The `d4` block is 80 bytes. The known fields:
+
+| offset | field | at 300 dpi |
+|---|---|---|
+| `0x22` | x resolution, dpi | `012c` |
+| `0x24` | y resolution, dpi | `012c` |
+| `0x2c` | width, 1/1200 inch | `28d0`, 8.71 in |
+| `0x30` | length, 1/1200 inch | `45a4`, 14.86 in |
+
+The first 32 bytes are not decoded. Zeroing the bytes past offset 32, which a
+capture read without reassembling the TCP stream shows as padding, makes `d4`
+fail.
+
+Changing only the two resolution fields works at 150, 200 and 600 dpi, and the
+scanner stamps the resolution in each JPEG's JFIF header. Those are the colour
+values behind the profile's `resolution_select` (normal, fine, superfine,
+excellent). `d4` itself accepts any value, even 7 and 5000, so the host must
+check it.
+
+At 600 dpi two more things change (measured 10/12/2026):
+
+- **A side must arrive in one `READ`.** The transfer length is bytes 6-8 of
+  the CDB. ScanSnap Home asks for 3 MB (`30 00 00`), plenty at 300 dpi, where a
+  side is 0.5-1.1 MB. A 600 dpi side of text runs to 3-4 MB. When a `READ`
+  fills its buffer, the next REQUEST SENSE answers `05 26 00` and the rest of
+  the side is gone: a second `READ` does not continue it. Asking for 12 MB
+  (`c0 00 00`) brings the whole side back in one `READ`, with EOM and ILI set
+  as usual.
+- **The JPEG header claims the maximum length.** The scanner encodes as it
+  scans, so the frame header gives its maximum, 8912 lines (14.85 in), and the
+  data stops where the paper did. Decoders fill the rest with flat grey. The
+  geometry read after the side holds the real line count: four 4-byte values,
+  maximum width and length and then actual width and length, followed by the
+  resolution. Writing the real count into the frame header crops the grey off
+  without re-encoding. At 300 dpi the header is already the real length,
+  rounded up to a whole 16-line block (3680 for 3672).
 
 ### The network transport allow-lists SCSI
 

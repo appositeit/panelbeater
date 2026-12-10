@@ -23,8 +23,8 @@ platform and will probably work — reports welcome.
 
 - The Scan button on the panel starts a scan on your machine, over **Wi-Fi or
   USB**
-- Multi-sheet batches from the ADF, duplex; 300 dpi colour over the
-  network, adjustable over USB
+- Multi-sheet batches from the ADF, duplex, at 150, 200, 300 or 600 dpi;
+  colour over the network, colour, gray or lineart over USB
 - Blank reverse sides dropped automatically
 - Combined into one PDF, with a text layer if `ocrmypdf` is installed
 - Filed into a directory you choose, with an optional rename hook
@@ -33,9 +33,10 @@ platform and will probably work — reports welcome.
 
 ## What does not
 
-- **Resolution is fixed at 300 dpi colour over the network.** The parameter
-  block that sets it is only partly decoded; see `docs/PROTOCOL.md`. Over USB
-  it is adjustable.
+- **Colour only, and always duplex, over the network.** The parameter block
+  that sets up a network scan is only partly decoded; resolution is the one
+  setting found in it so far. See `docs/PROTOCOL.md`. Over USB both are
+  adjustable.
 - **Wi-Fi has to be configured on the panel itself.** The credentials are typed
   on the scanner and never cross the wire, so no host tool can do it.
 - **Which host the panel points at is chosen on the panel.** A host can add
@@ -120,6 +121,7 @@ pdf = yes
 blank_removal = yes
 blank_threshold = 0.5
 max_sheets = 100
+resolution = 300            # 150, 200, 300 or 600 dpi; 600 makes files ~4x larger
 interval = 15               # seconds between registrations; this is the keep-alive
 dim_after = 0               # minutes idle before we stop registering; 0 = never
 dim_timer = 0               # scanner's own sleep timer, minutes; USB only
@@ -200,10 +202,10 @@ registration concept, so it works on a scanner straight out of the box — no
 `panelbeater enrol`, and nothing to tap on the panel. If you just want the
 button to work, plug the cable in and set `transport = usb`.
 
-It also does resolution and colour mode, which the network path cannot:
+It also does colour mode and single-sided scanning, which the network path
+cannot:
 
 ```ini
-resolution = 300       # or 150, 600
 mode = color           # or gray, lineart
 simplex = no
 ```

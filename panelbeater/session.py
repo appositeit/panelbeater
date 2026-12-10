@@ -252,6 +252,11 @@ class Session:
                 # the job and leave the panel on "Scanning...".
                 if collect and data.endswith(b"\xff\xd9"):
                     break
+                # The READ is full: nothing more will come for it, so do not
+                # wait out the quiet period. The side has been cut short (see
+                # scanning.read_len).
+                if collect and read_len and len(data) >= read_len and not buf:
+                    break
                 # Status back, nothing buffered, no image at all: the batch is
                 # over. Without this the read after the last sheet waits out the
                 # full window for data that never comes.

@@ -14,7 +14,7 @@ from . import output
 from .config import Config, config_paths, derive_host_id
 from .enrol import enrol
 from .protocol import discover, hw_status, local_ip_and_mac
-from .scanning import scan_to_dir
+from .scanning import d4_params, scan_to_dir
 from .session import Session
 
 
@@ -133,6 +133,12 @@ def cmd_enrol(args, cfg: Config) -> int:
 def cmd_scan(args, cfg: Config) -> int:
     if pick_transport(cfg, args.transport) == "usb":
         return scan_over_usb(cfg)
+    resolution = int(cfg.num("resolution", 300))
+    try:
+        d4_params(resolution)
+    except ValueError as exc:
+        print(f"cannot scan over Wi-Fi: {exc}", file=sys.stderr)
+        return 2
     host = resolve_scanner(cfg, args.scanner)
     work = Path(tempfile.mkdtemp(prefix="panelbeater-"))
     try:
@@ -143,6 +149,7 @@ def cmd_scan(args, cfg: Config) -> int:
             prof_id=args.prof_id or cfg.get("prof_id"),
             max_sheets=args.max_sheets or int(cfg.num("max_sheets", 100)),
             skip_register=args.skip_register,
+            resolution=resolution,
         )
         if not n:
             return 1
