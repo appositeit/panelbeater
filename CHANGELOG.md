@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Long USB batches are no longer cut in half.** The iX1500 pulls sheets into
+  its own memory faster than they can be read out over USB, so its hopper
+  sensor reads empty while half the batch is still inside it. The USB path
+  stopped on that sensor, filing the first six sheets of an eleven-sheet
+  document and silently dropping the rest, although every sheet had physically
+  gone through. A batch now ends only when the scanner refuses the next feed
+  (sense 03/80/03), which is what ScanSnap Home does.
 - **The first press after the scanner wakes is no longer lost.** The iX1500
   powers itself off after a spell idle (4 hours by default) and drops off USB
   when it does. The USB daemon took that for a pulled cable and moved to the

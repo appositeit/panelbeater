@@ -508,6 +508,15 @@ Other things worth knowing:
 * Sense `ASCQ 0x13` during a read means "still scanning", not an error.
 * Inserting a `REQUEST SENSE` between the feed and `SCAN` causes a
   command-sequence error.
+* **A batch ends when `OBJECT POSITION` is refused, not when the hopper
+  sensor says empty.** The scanner pulls sheets into its own memory faster
+  than a host reads them out (about 2 s a sheet against 5 s for raw 300 dpi
+  colour), so `GET_HW_STATUS` reports the hopper empty with half the batch
+  still buffered. Stopping on the sensor loses those sheets silently.
+  ScanSnap Home issues the feed regardless, gets CHECK CONDITION (status
+  byte `0x02` at offset 9 of the status envelope), and `REQUEST SENSE`
+  answers `03 80 03`. This is the opposite of the network path, where that
+  sense never arrives.
 * Image data is **inverted**, and the tail is padded with `0x55`. Width is
   `10448 * resolution / 1200` pixels.
 * The vendor commands `d4`, `d5` and `e0` are **network only**; over USB they

@@ -53,6 +53,19 @@ WINDOW_BACK = 0x80
 CHUNK = 0xFFEE  # what ScanSnap Home asks for per READ
 WINDOW_WIDTH_1200 = 10448  # scan width in 1/1200 inch, from SET WINDOW
 FILLER = 0x55  # what the scanner streams once the sheet has passed
+STATUS_OFFSET = 9  # SCSI status byte in the 13-byte USB status envelope
+FEED_REFUSED = 0xFF  # a refused feed whose sense is not the usual 03/80/xx
+
+# ASCQ under sense key 0x3 / ASC 0x80, as start_sheet() returns it.
+FEED_FAULTS = {
+    0x01: "paper jam",
+    0x02: "cover open",
+    0x03: "hopper empty",
+    0x04: "unusual paper",
+    0x07: "double feed",
+    0x08: "no paper picked",
+    FEED_REFUSED: "feed refused",
+}
 
 # The hand-typed MODE SELECT pages, gamma tables and SET WINDOW descriptor that
 # used to live here have been removed on purpose. Every one of them was
@@ -151,18 +164,35 @@ class UsbScanner:
     def start_sheet(self) -> int | None:
         """Feed a sheet and start scanning it.
 
-        Returns None on success, or the ASCQ of the fault that stopped it.
-        Checks the hopper BEFORE feeding: afterwards "hopper empty" just means
-        that was the last sheet, and treating it as failure breaks single-sheet
-        loads. Nothing is sent between the feed and SCAN -- the gap in the
+        Returns None on success, or the ASCQ of the fault that stopped it --
+        0x03, hopper empty, being the normal end of a batch.
+
+        The batch ends when OBJECT POSITION itself is refused, NEVER on the
+        hopper sensor. The iX1500 pulls sheets into its own memory faster than
+        they can be read out over USB (about 2s a sheet against our 5s), so
+        GET_HW_STATUS reports the hopper empty while half the batch is still
+        buffered inside the scanner. Stopping on the sensor filed the first six
+        sheets of an eleven-sheet document and silently dropped the rest.
+        ScanSnap Home never consults it: in captures/scansnap_home/usb.pcapng it
+        issues the feed with the hopper already reading empty, gets CHECK
+        CONDITION, and REQUEST SENSE answers 03/80/03.
+
+        Nothing is sent between a successful feed and SCAN -- the gap in the
         capture is OBJECT POSITION blocking while the sheet feeds, and slipping
-        a REQUEST SENSE in there earns a command-sequence error.
+        a REQUEST SENSE in there earns a command-sequence error. After a
+        REFUSED feed, REQUEST SENSE is exactly what the capture sends next.
         """
-        g, _ = self.dev.hw_status(0x30)
-        if len(g) > 3 and (g[3] & 0x80):
-            self.last_fault = 0x03
-            return 0x03
-        self._cmd([0x31, 0x01, 0, 0, 0, 0, 0, 0, 0, 0])  # OBJECT POSITION feed
+        _, status = self._cmd([0x31, 0x01, 0, 0, 0, 0, 0, 0, 0, 0])  # OBJECT POSITION
+        scsi_status = status[STATUS_OFFSET] if len(status) > STATUS_OFFSET else 0
+        if scsi_status != 0:
+            key, asc, ascq, _, _ = self.sense()
+            if (key, asc) == (0x03, 0x80):
+                self.last_fault = ascq
+            else:
+                print(f"    feed refused: status {scsi_status:#04x} sense key {key:#x} "
+                      f"asc {asc:#04x} ascq {ascq:#04x}", flush=True)  # fmt: skip
+                self.last_fault = FEED_REFUSED
+            return self.last_fault
         windows = (
             bytes([WINDOW_FRONT, WINDOW_BACK]) if self.duplex else bytes([WINDOW_FRONT])
         )
@@ -287,8 +317,7 @@ class UsbScanner:
             for sheet in range(1, max_sheets + 1):
                 fault = self.start_sheet()
                 if fault is not None:
-                    reason = {0x03: "hopper empty", 0x01: "paper jam",
-                              0x02: "cover open", 0x07: "double feed"}.get(fault, f"ascq {fault:#x}")  # fmt: skip
+                    reason = FEED_FAULTS.get(fault, f"ascq {fault:#x}")
                     print(f"  sheet {sheet}: {reason}")
                     break
                 sides = self.read_sheet()
