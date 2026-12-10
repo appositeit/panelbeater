@@ -181,7 +181,15 @@ class UsbScanner:
         capture is OBJECT POSITION blocking while the sheet feeds, and slipping
         a REQUEST SENSE in there earns a command-sequence error. After a
         REFUSED feed, REQUEST SENSE is exactly what the capture sends next.
+
+        GET_HW_STATUS still goes out before every feed even though its answer
+        is ignored. Every batch that sent it ended each side cleanly in 0x55
+        filler (about 29MB at 300dpi). The first batch without it got zeros
+        after the page instead, so filler detection never fired: every side
+        ran to the 42MB ceiling, took twice as long, and came out 17.8 inches
+        tall with a blank tail. Keep it unless a scan proves otherwise.
         """
+        self.dev.hw_status(0x30)
         _, status = self._cmd([0x31, 0x01, 0, 0, 0, 0, 0, 0, 0, 0])  # OBJECT POSITION
         scsi_status = status[STATUS_OFFSET] if len(status) > STATUS_OFFSET else 0
         if scsi_status != 0:

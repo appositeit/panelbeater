@@ -46,6 +46,7 @@ class BufferingScanner:
         self.log: list[bytes] = []
 
     def hw_status(self, length: int = 0x20):
+        self.log.append(b"\xc2\x00")
         return HOPPER_EMPTY_STATUS[:length], GOOD
 
     def command(self, cdb: bytes, read_len: int = 0, payload: bytes | None = None):
@@ -118,3 +119,13 @@ def test_unexpected_sense_stops_and_says_so(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "feed refused: status 0x02 sense key 0x5 asc 0x24 ascq 0x00" in out
     assert "sheet 2: feed refused" in out
+
+
+def test_every_feed_is_preceded_by_get_hw_status(tmp_path):
+    # Sides ended cleanly in 0x55 filler only while this was sent; without it
+    # they ran to the 42MB ceiling with a blank tail. See start_sheet().
+    dev = BufferingScanner(sheets=3)
+    StubbedImaging(dev).scan_batch(str(tmp_path / "page"))
+    feeds = [i for i, c in enumerate(dev.log) if c == b"\x31\x01"]
+    assert len(feeds) == 4
+    assert all(dev.log[i - 1] == b"\xc2\x00" for i in feeds)
