@@ -74,11 +74,14 @@ def scan_batch(
     out_prefix: str,
     max_sheets: int = 100,
     log: Callable[[str], None] = print,
+    keepalive: Callable[[], None] | None = None,
 ) -> int:
     """Scan every sheet in the hopper. Returns the number of sides written.
 
     The caller must already have registered, opened a session, selected a
-    profile and called connect().
+    profile and called connect(). `keepalive`, if given, is called between
+    sheets: the registration has to be renewed during a long batch or the
+    scanner drops the job.
     """
     setup = [
         ("d5 (01)", [0xD5, 0, 0, 0x01, 0x08, 0x08], 8, bytes(8)),
@@ -199,6 +202,8 @@ def scan_batch(
             # showing) or by REQUEST SENSE to ask whether a sheet is still
             # buffered -- never whether to stop. ScanSnap Home reads it here
             # too.
+            if keepalive:
+                keepalive()
             paper = hopper_has_paper(s.host, s.mac)
         log(f"  batch ended: {stopped}")
     finally:
@@ -228,6 +233,7 @@ def scan_to_dir(
     max_sheets: int = 100,
     skip_register: bool = False,
     log: Callable[[str], None] = print,
+    keepalive: Callable[[], None] | None = None,
 ) -> int:
     """Full scan: register, select a profile, check for paper, scan."""
     s = Session(host, host_id)
@@ -258,6 +264,6 @@ def scan_to_dir(
 
     s.connect()
     try:
-        return scan_batch(s, out_prefix, max_sheets, log=log)
+        return scan_batch(s, out_prefix, max_sheets, log=log, keepalive=keepalive)
     finally:
         s.close()

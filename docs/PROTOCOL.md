@@ -354,6 +354,11 @@ before closing with `d6`. That sense only ever comes after an `e0` with nothing
 behind it; after a side the key stays 0 with EOM set, even on the last sheet.
 A clean sense after that `e0` means a buffered sheet has started: read it.
 
+**Keep registering during a long batch.** The registration lapses about 46 s
+after it was last renewed, and an active scan does not hold it open: the
+scanner drops the job connection mid-batch and the panel briefly shows
+"disconnected". Renew between sheets, on a separate connection to 53219.
+
 Never `READ` after an `e0` whose sense says hopper empty. Reading speculatively
 and stopping when the data comes back empty produces the right images but
 leaves the job open, and the panel then hangs on "Scanning…" even though `e0`

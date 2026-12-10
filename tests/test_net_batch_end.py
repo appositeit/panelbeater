@@ -144,3 +144,18 @@ def test_unexpected_sense_after_e0_stops_without_a_read(tmp_path, monkeypatch):
     assert fake.speculative_reads == 0
     assert fake.log[-3:] == ["e0", "sense", "d6"]
     assert any("sense key 0x5 asc 0x24 ascq 0x00 after e0" in m for m in msgs)
+
+
+def test_keepalive_runs_between_every_sheet(tmp_path, monkeypatch):
+    # The registration lapses ~46s after the last renewal, mid-scan or not, so
+    # a long batch has to renew it as it goes.
+    fake = FakeSession(sheets=5)
+    sensor(monkeypatch, fake, honest=False)
+    calls: list[int] = []
+    scanning.scan_batch(
+        fake,
+        str(tmp_path / "page"),
+        log=lambda m: None,
+        keepalive=lambda: calls.append(fake.buffered),
+    )
+    assert calls == [4, 3, 2, 1, 0]

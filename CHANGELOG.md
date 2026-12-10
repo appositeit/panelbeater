@@ -15,6 +15,14 @@
   when the scanner answers that there is nothing behind it. This also
   corrects the protocol notes, which said that answer never arrives over the
   network.
+- **Long Wi-Fi batches no longer get cut off.** The scanner drops a host about
+  46 seconds after its last registration, even in the middle of a scan, and
+  nothing renewed the registration while a batch was running. A long batch
+  was cut off at sheet 16, with paper still in the hopper and the panel
+  flashing "disconnected". The registration is now renewed between sheets.
+- **A scan that fails part-way files what it already has.** Before, any
+  failure threw away every side of the batch, so a connection lost on the
+  last sheet cost the whole document.
 - **The first press after the scanner wakes is no longer lost.** The iX1500
   powers itself off after a spell idle (4 hours by default) and drops off USB
   when it does. The USB daemon took that for a pulled cable and moved to the

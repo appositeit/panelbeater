@@ -86,6 +86,32 @@ def serve(cfg: Config, host: str, log=print) -> int:
     # idle, and went dark against a scanner that was switched off.
     registered = [False]
     last_active = [time.monotonic()]
+    last_registered = [0.0]
+
+    def keepalive() -> None:
+        """Renew the registration mid-scan, if one is due.
+
+        Called between sheets. The scan runs on this thread, so the loop below
+        cannot renew while a batch is going, and the scanner drops a host about
+        46s after its last registration -- even mid-scan. A 16-sheet batch over
+        Wi-Fi was cut off at sheet 16 exactly that long after the last renewal,
+        the panel flashing "disconnected" (10 Dec 2026). Same request as the
+        loop's, on its own short connection, like the hopper check beside it.
+        """
+        if time.monotonic() - last_registered[0] < interval:
+            return
+        payload = registration_payload(ip, mac, hid, intent=0)
+        try:
+            reply = tcp_request(host, PORT_REQUEST, OP_REGISTER, payload, timeout=5)
+        except OSError as exc:
+            log(f"  could not renew the registration mid-scan: {exc}")
+            return
+        parsed = parse_frame(reply) if reply else None
+        status = signed(parsed[0]) if parsed else None
+        if status == 0:
+            last_registered[0] = time.monotonic()
+        else:
+            log(f"  registration renewal mid-scan refused (status {status})")
 
     def do_scan(source: str, paper: bool | None = None) -> None:
         """Run one scan, from whichever path noticed the press first.
@@ -109,7 +135,7 @@ def serve(cfg: Config, host: str, log=print) -> int:
             detail = "" if paper is None else f" (paper_loaded={paper})"
             log(f"[{stamp()}] SCAN BUTTON PRESSED via {source}{detail}")
             last_active[0] = time.monotonic()
-            pages, work = capture(cfg, host, host_id, log=log)
+            pages, work = capture(cfg, host, host_id, log=log, keepalive=keepalive)
         finally:
             last_done[0] = time.monotonic()
             busy.release()
@@ -307,6 +333,7 @@ def serve(cfg: Config, host: str, log=print) -> int:
                         log(f"[{stamp()}] claimed the scanner for this host")
                 if status == 0:
                     refusals[0] = 0  # quiet: this happens every interval
+                    last_registered[0] = time.monotonic()
                     if not registered[0]:
                         # The scanner has just come up: switched on, or back on
                         # the network. Count that as activity. Without this the
@@ -381,16 +408,21 @@ def cleanup(work: Path) -> None:
 
 
 def capture(
-    cfg: Config, host: str, host_id: str, log=print
+    cfg: Config, host: str, host_id: str, log=print, keepalive=None
 ) -> tuple[list[str], Path | None]:
     """The scanner-bound half: pull the pages off the ADF and stop.
 
     Kept separate from post-processing so the daemon can go straight back to
     registering while the document is assembled and named.
+
+    A batch that fails part-way still files the sides it got. Discarding them
+    threw away 31 good sides when the connection dropped on the 32nd; a
+    document with its tail missing is recoverable by scanning the rest, one
+    that was never filed is not.
     """
     work = Path(tempfile.mkdtemp(prefix="panelbeater-"))
     try:
-        n = scan_to_dir(
+        scan_to_dir(
             host,
             host_id,
             str(work / "page"),
@@ -398,14 +430,20 @@ def capture(
             max_sheets=int(cfg.num("max_sheets", 100)),
             skip_register=True,  # the daemon already holds the registration
             log=log,
+            keepalive=keepalive,
         )
+        failed = None
     except OSError as exc:
-        log(f"  scan failed: {exc}")
-        return [], work
-    if not n:
+        failed = exc
+    pages = sorted(str(p) for p in work.glob("page-*.jpg"))
+    if failed is not None:
+        log(
+            f"  scan failed: {failed}"
+            + (f"; filing the {len(pages)} side(s) already scanned" if pages else "")
+        )
+    elif not pages:
         log("  nothing scanned")
-        return [], work
-    return sorted(str(p) for p in work.glob("page-*.jpg")), work
+    return pages, work
 
 
 def postprocess(cfg: Config, pages: list[str], work: Path | None, log=print):

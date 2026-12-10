@@ -325,8 +325,13 @@ def scan_once(cfg: Config, dev: Ix1500, log=print) -> None:
         sides = scanner.scan_batch(str(work / "page"), int(cfg.num("max_sheets", 100)))
         log(f"[{stamp()}] {sides} side(s) scanned")
     except Exception as exc:  # noqa: BLE001
-        log(f"[{stamp()}] scan failed: {exc}")
-        sides = 0
+        # File what was scanned before the failure; discarding it once threw
+        # away 31 good sides of a Wi-Fi batch (10 Dec 2026).
+        sides = len(list(work.glob("page-*.jpg")))
+        log(
+            f"[{stamp()}] scan failed: {exc}"
+            + (f"; filing the {sides} side(s) already scanned" if sides else "")
+        )
     finally:
         # Always return the panel to the profile screen, even after a failure --
         # a crashed scan is exactly when it would otherwise stick on
