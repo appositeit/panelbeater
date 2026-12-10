@@ -210,12 +210,9 @@ mode = color           # or gray, lineart
 simplex = no
 ```
 
-Known rough edge: each side is read until a 42 MB safety ceiling rather than
-stopping cleanly at the end of the page, so a scan moves about 42 MB per side
-over USB where the network path moves under 1 MB of ready-made JPEG. It works
-and it is not slow in practice — nine seconds for a duplex sheet — but the
-end-of-page detection is clearly not firing, and a page needing more than the
-ceiling would be truncated.
+USB moves raw pixels, about 29 MB per side at 300 dpi colour, where the network
+path moves under 1 MB of ready-made JPEG. A duplex sheet takes about five
+seconds.
 
 Needs `pyusb`, plus Pillow and numpy to decode the image. Scanning is done
 in-process rather than by shelling out to `scanimage`, because handing the

@@ -7,6 +7,13 @@
   default. At 600 dpi a side no longer fits ScanSnap Home's 3 MB read, so the
   read grows with the resolution, and the scanner's JPEG header, which gives
   the maximum page length at 600 dpi, is corrected to the length scanned.
+- **USB pages end where the paper does.** The USB path found the end of a
+  side by watching for the scanner's 0x55 padding, but in some sessions the
+  scanner pads with zeros instead. Every side then ran to the 42 MB safety
+  limit and came out 17.8 inches long, with a white tail, blank backs that
+  were no longer recognised as blank, and half the speed. A side now ends at
+  the READ the scanner answers with CHECK CONDITION, keeping only the bytes
+  its sense data says are image, as ScanSnap Home does.
 - **USB PDFs have the right page size.** USB pages were saved without their
   resolution, so the PDF builder assumed 96 dpi and a 300 dpi page came out
   about 27 inches wide. Wi-Fi pages were not affected.

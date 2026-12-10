@@ -106,12 +106,21 @@ class UsbScanner:
 
     def sense(self) -> tuple[int, int, int, bool, bool]:
         """(key, asc, ascq, eom, ili) -- offsets per fujitsu-scsi.h."""
+        return self.sense_with_info()[:5]
+
+    def sense_with_info(self) -> tuple[int, int, int, bool, bool, int]:
+        """sense() plus the information field, bytes 3-6.
+
+        After a READ cut short, the information field is how many of the bytes
+        asked for were NOT delivered.
+        """
         data, _ = self._cmd([0x03, 0, 0, 0, 0x12, 0], 0x12)
         if len(data) < 0x0E:
-            return (0, 0, 0, False, False)
+            return (0, 0, 0, False, False, 0)
         return (
             data[2] & 0x0F, data[0x0C], data[0x0D],
             bool(data[2] & 0x40), bool(data[2] & 0x20),
+            int.from_bytes(data[3:7], "big"),
         )  # fmt: skip
 
     # -- batch ------------------------------------------------------------
@@ -182,12 +191,11 @@ class UsbScanner:
         a REQUEST SENSE in there earns a command-sequence error. After a
         REFUSED feed, REQUEST SENSE is exactly what the capture sends next.
 
-        GET_HW_STATUS still goes out before every feed even though its answer
-        is ignored. Every batch that sent it ended each side cleanly in 0x55
-        filler (about 29MB at 300dpi). The first batch without it got zeros
-        after the page instead, so filler detection never fired: every side
-        ran to the 42MB ceiling, took twice as long, and came out 17.8 inches
-        tall with a blank tail. Keep it unless a scan proves otherwise.
+        GET_HW_STATUS still goes out before every feed, as it always has here,
+        but its answer is ignored. ScanSnap Home does not send it at this
+        point. It was once thought to decide whether a side ends in 0x55
+        filler or zeros; a scan that sent it still got zeros (10/12/2026). The
+        end of a side is the READ's CHECK CONDITION, see read_sheet().
         """
         self.dev.hw_status(0x30)
         _, status = self._cmd([0x31, 0x01, 0, 0, 0, 0, 0, 0, 0, 0])  # OBJECT POSITION
@@ -223,9 +231,16 @@ class UsbScanner:
         ready. Servicing only the front lets the back buffer fill; the scanner
         then stalls mid-sheet and the panel drops to "Error".
 
-        End of a side is REQUEST SENSE reporting EOM with key 0 -- not a medium
-        error. While scanning it answers key 0x3 / asc 0x80 / ascq 0x13, which
-        means "not ready yet", so that is a wait, not a fault.
+        While scanning, REQUEST SENSE after F1 10 answers key 0x3 / asc 0x80 /
+        ascq 0x13, "not ready yet": a wait, not a fault.
+
+        The end of a side is the READ that comes back CHECK CONDITION. Its sense
+        has EOM set, and the information field is how much of that READ was
+        NOT image, so only the rest is kept. ScanSnap Home does exactly this in
+        captures/scansnap_home/usb.pcapng. What the scanner pads such a READ
+        with varies: 0x55 filler in some sessions, zeros in others. Watching
+        for filler alone missed every page end once the padding turned to
+        zeros, and every side ran to the 42MB ceiling, 17.8 inches long.
         """
         windows = [WINDOW_FRONT, WINDOW_BACK] if self.duplex else [WINDOW_FRONT]
         chunk = {WINDOW_FRONT: 0xFFEE, WINDOW_BACK: 0x010000}
@@ -249,11 +264,24 @@ class UsbScanner:
                     done[w] = True
                     continue
                 try:
-                    data, _ = self._cmd(
+                    data, status = self._cmd(
                         [0x28, 0, 0, 0, 0, w,
                          (n >> 16) & 0xFF, (n >> 8) & 0xFF, n & 0xFF, 0], n
                     )  # fmt: skip
                 except Exception:  # noqa: BLE001
+                    done[w] = True
+                    continue
+                if len(status) > STATUS_OFFSET and status[STATUS_OFFSET] != 0:
+                    key, asc, ascq, _eom, ili, missing = self.sense_with_info()
+                    if key == 0:
+                        # The side ended inside this READ: keep what it held.
+                        keep = len(data) - missing if ili else len(data)
+                        buf[w] += data[: max(0, keep)]
+                    else:
+                        print(f"    window {w:#04x}: READ refused, sense key {key:#x} "
+                              f"asc {asc:#04x} ascq {ascq:#04x}", flush=True)  # fmt: skip
+                        if (key, asc) == (0x03, 0x80):
+                            self.last_fault = ascq
                     done[w] = True
                     continue
                 if data:

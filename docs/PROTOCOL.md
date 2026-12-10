@@ -564,8 +564,14 @@ Other things worth knowing:
   byte `0x02` at offset 9 of the status envelope), and `REQUEST SENSE`
   answers `03 80 03`. The network path ends the same way, after an `e0`;
   see [Ending a batch](#ending-a-batch).
-* Image data is **inverted**, and the tail is padded with `0x55`. Width is
-  `10448 * resolution / 1200` pixels.
+* Image data is **inverted**. Width is `10448 * resolution / 1200` pixels.
+* **A side ends at the `READ` that comes back CHECK CONDITION.** The
+  `REQUEST SENSE` after it has EOM and ILI set, and its information field
+  (bytes 3-6) is how many of the bytes asked for were not image; ScanSnap Home
+  keeps the rest and reads no further. The transfer is still full length,
+  padded with `0x55` in some sessions and with zeros in others, so the padding
+  is no guide: watching for `0x55` ran every zero-padded side to the 42 MB
+  ceiling, 17.8 in long (measured 10/12/2026).
 * The vendor commands `d4`, `d5` and `e0` are **network only**; over USB they
   return Overflow or time out.
 

@@ -122,8 +122,8 @@ def test_unexpected_sense_stops_and_says_so(tmp_path, capsys):
 
 
 def test_every_feed_is_preceded_by_get_hw_status(tmp_path):
-    # Sides ended cleanly in 0x55 filler only while this was sent; without it
-    # they ran to the 42MB ceiling with a blank tail. See start_sheet().
+    # Every scan that worked sent it, though it does not decide how a side
+    # ends (see start_sheet() and test_usb_side_end.py).
     dev = BufferingScanner(sheets=3)
     StubbedImaging(dev).scan_batch(str(tmp_path / "page"))
     feeds = [i for i, c in enumerate(dev.log) if c == b"\x31\x01"]
