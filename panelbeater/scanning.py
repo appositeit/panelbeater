@@ -102,6 +102,12 @@ def scan_batch(
     pages = 0
     stopped = f"reached the {max_sheets}-sheet limit"
     done = False
+    # scan_to_dir checked for paper before connecting.
+    paper = True
+    # True once an e0 has turned out to have no sheet behind it. That e0 is
+    # the one that tells the scanner the batch is over, so the finally block
+    # must not send a second one.
+    ended_by_e0 = False
     try:
         for sheet in range(1, max_sheets + 1):
             # e0 starts THIS sheet, not the batch. The USB capture reissues the
@@ -113,6 +119,33 @@ def scan_batch(
             if st != 0:
                 stopped = f"e0 refused for sheet {sheet} (status {st})"
                 break
+
+            if not paper:
+                # The hopper sensor reads empty, but that does NOT end the
+                # batch: the scanner pulls sheets into its own memory faster
+                # than we read them, so it may still hold several. Stopping on
+                # the sensor silently dropped them. Ask the scanner instead,
+                # exactly as ScanSnap Home does in
+                # captures/enrolment_wifi2/lan.pcapng: with the hopper reading
+                # empty it still sends e0, then REQUEST SENSE, and 03/80/03
+                # means there was nothing behind that e0. It never READs after
+                # such an e0 -- an empty read is what wedges the panel.
+                _, sense = s.scsi(bytes([0x03, 0, 0, 0, 0x12, 0]), 0x12)
+                d = decode_sense(sense)
+                key, asc, ascq = d[:3] if d else (None, None, None)
+                if (key, asc, ascq) == (0x03, 0x80, 0x03):
+                    stopped, ended_by_e0 = "hopper empty", True
+                    break
+                # 03/80/13 is "still scanning, not ready yet" on USB.
+                if key != 0 and (key, asc, ascq) != (0x03, 0x80, 0x13):
+                    stopped = (
+                        "no readable sense after e0"
+                        if d is None
+                        else f"sense key {key:#x} asc {asc:#04x} ascq {ascq:#04x} after e0"
+                    )
+                    ended_by_e0 = True
+                    break
+                log(f"  sheet {sheet} was waiting in the scanner's memory")
 
             got = 0
             for side, tag, last in ((0x00, "front", 0), (0x80, "back", 1)):
@@ -137,11 +170,10 @@ def scan_batch(
                 d = decode_sense(sense)
                 if d:
                     key, asc, ascq, eom, ili = d
-                    # The sense expected to end a batch (key 0x3 / asc 0x80 /
-                    # ascq 0x03, "hopper empty") never actually arrives on this
-                    # transport -- the key stays 0 through the last sheet. The
-                    # hopper check below is what ends the batch. This stays to
-                    # catch real faults: jam, cover open, double feed.
+                    # After a side the key stays 0 through the last sheet; the
+                    # batch-ending 03/80/03 only comes after an e0 with nothing
+                    # behind it (see above). This stays to catch real faults:
+                    # jam, cover open, double feed.
                     log(
                         f"  sheet {sheet} {tag:<6} sense key={key:#x} "
                         f"asc={asc:#04x} ascq={ascq:#04x} "
@@ -163,23 +195,23 @@ def scan_batch(
             if not got:
                 stopped = "no image data"
                 break
-            # Decided BEFORE reading the next sheet, never after: a speculative
-            # empty read is what wedges the panel.
-            if not hopper_has_paper(s.host, s.mac):
-                stopped = "hopper empty"
-                break
+            # Decides only whether the next e0 is followed by a READ (paper
+            # showing) or by REQUEST SENSE to ask whether a sheet is still
+            # buffered -- never whether to stop. ScanSnap Home reads it here
+            # too.
+            paper = hopper_has_paper(s.host, s.mac)
         log(f"  batch ended: {stopped}")
     finally:
         # Terminate even if the batch failed. Without these the panel sits on
         # "Scanning..." and eventually reports the connection was lost -- and a
         # crashed handler is exactly when that happens.
         #
-        # The e0 here starts a page with no paper behind it, which is how the
-        # scanner is told the batch is over; d6 then closes it.
-        for label, cdb in (
-            ("e0 end", [0xE0, 0, 0, 0, 0, 0]),
-            ("d6 finish", [0xD6, 0, 0, 0, 0, 0]),
-        ):
+        # An e0 with no paper behind it tells the scanner the batch is over;
+        # d6 then closes it. If the loop already sent that e0, only d6 is left.
+        tail = [("d6 finish", [0xD6, 0, 0, 0, 0, 0])]
+        if not ended_by_e0:
+            tail.insert(0, ("e0 end", [0xE0, 0, 0, 0, 0, 0]))
+        for label, cdb in tail:
             try:
                 st, _ = s.scsi(bytes(cdb))
                 log(f"  {label:<10} {st}")

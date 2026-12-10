@@ -9,6 +9,12 @@
   document and silently dropping the rest, although every sheet had physically
   gone through. A batch now ends only when the scanner refuses the next feed
   (sense 03/80/03), which is what ScanSnap Home does.
+- **The same over Wi-Fi.** The network path also stopped on the hopper
+  sensor. It now ends a batch the way ScanSnap Home does in a capture: with
+  the hopper reading empty it starts one more sheet anyway, and stops only
+  when the scanner answers that there is nothing behind it. This also
+  corrects the protocol notes, which said that answer never arrives over the
+  network.
 - **The first press after the scanner wakes is no longer lost.** The iX1500
   powers itself off after a spell idle (4 hours by default) and drops off USB
   when it does. The USB daemon took that for a pulled cable and moved to the

@@ -323,6 +323,7 @@ and to finish the batch:
 
 ```
 e0                            starts a sheet with no paper behind it
+03                            REQUEST SENSE: 03 80 03, hopper empty
 d6                            close
 ```
 
@@ -340,14 +341,23 @@ for the scanner to abandon the job.
 
 ### Ending a batch
 
-The hopper-empty sense documented in sane-backends (key 0x3 / ASC 0x80 /
-ASCQ 0x03) **never arrives on this transport** — the key stays 0 with EOM set
-through the last sheet. Decide whether to continue by checking `GET_HW_STATUS`
-for paper **before** reading the next sheet, on a separate connection.
+**The batch ends when the scanner says so, not when the hopper sensor
+does.** The scanner pulls sheets into its own memory ahead of the host, so
+`GET_HW_STATUS` reports the hopper empty while sheets are still waiting inside
+it. A host that stops on the sensor silently loses them.
 
-Reading speculatively and stopping when the data comes back empty produces the
-right images but leaves the job open, and the panel then hangs on "Scanning…"
-even though `e0` and `d6` both return 0.
+What ScanSnap Home does instead (`captures/enrolment_wifi2/lan.pcapng`): after
+each sheet it reads `GET_HW_STATUS`. With paper showing, `e0` is followed
+directly by the `READ`. With the hopper reading empty it still sends `e0`, then
+`REQUEST SENSE`, and gets `03 80 03` — the sane-backends hopper-empty sense —
+before closing with `d6`. That sense only ever comes after an `e0` with nothing
+behind it; after a side the key stays 0 with EOM set, even on the last sheet.
+A clean sense after that `e0` means a buffered sheet has started: read it.
+
+Never `READ` after an `e0` whose sense says hopper empty. Reading speculatively
+and stopping when the data comes back empty produces the right images but
+leaves the job open, and the panel then hangs on "Scanning…" even though `e0`
+and `d6` both return 0.
 
 Sense is still worth reading, to catch real faults:
 
@@ -515,8 +525,8 @@ Other things worth knowing:
   still buffered. Stopping on the sensor loses those sheets silently.
   ScanSnap Home issues the feed regardless, gets CHECK CONDITION (status
   byte `0x02` at offset 9 of the status envelope), and `REQUEST SENSE`
-  answers `03 80 03`. This is the opposite of the network path, where that
-  sense never arrives.
+  answers `03 80 03`. The network path ends the same way, after an `e0`;
+  see [Ending a batch](#ending-a-batch).
 * Image data is **inverted**, and the tail is padded with `0x55`. Width is
   `10448 * resolution / 1200` pixels.
 * The vendor commands `d4`, `d5` and `e0` are **network only**; over USB they
