@@ -230,6 +230,12 @@ def finish(
     if not pages:
         return None
 
+    # Crop first: the scanner frames every sheet in the full A4 window, and
+    # blank detection on the trimmed side is cheaper and more reliable.
+    if cfg.flag("autocrop"):
+        from . import autocrop
+        autocrop.crop_pages(pages, log=log)
+
     if cfg.flag("blank_removal"):
         kept = blank.keep_pages(pages, cfg.num("blank_threshold", 0.5), log=log)
         if kept:
