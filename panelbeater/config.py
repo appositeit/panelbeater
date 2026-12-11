@@ -54,6 +54,10 @@ DEFAULTS: dict[str, str] = {
     # Duplex scanning one-sided paper yields a blank reverse for every sheet.
     "blank_removal": "yes",
     "blank_threshold": "0.5",
+    # Trim the white border around a sheet smaller than the scan window
+    # (the vendor software crops client-side; see issue #18). Needs Pillow
+    # and numpy; skipped without them.
+    "autocrop": "no",
     # Which of the scanner's profiles to scan with. Blank uses the first one.
     # `panelbeater status` lists them; the ids come from the scanner, not from here.
     "prof_id": "",
